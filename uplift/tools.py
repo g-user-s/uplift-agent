@@ -8,6 +8,7 @@ istenirse) önceki adımlar otomatik çalıştırılır.
 from __future__ import annotations
 
 import json
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,7 +36,18 @@ class AgentState:
         self.df = self.model = self.source = self.thresholds = None
 
 
-STATE = AgentState()
+_DEFAULT_STATE = AgentState()
+_STATE: ContextVar[AgentState] = ContextVar("uplift_state", default=_DEFAULT_STATE)
+
+
+def get_state() -> AgentState:
+    """Geçerli oturumun durumu (Streamlit'te her kullanıcıya ayrı, CLI'da tek)."""
+    return _STATE.get()
+
+
+def use_state(state: AgentState) -> None:
+    """Bu bağlamda (thread/istek) kullanılacak durumu ayarla."""
+    _STATE.set(state)
 
 
 def _dump(obj: object) -> str:
@@ -43,28 +55,32 @@ def _dump(obj: object) -> str:
 
 
 def _ensure_loaded() -> pd.DataFrame:
-    if STATE.df is None:
+    if get_state().df is None:
         _load(None)
-    return STATE.df
+    return get_state().df
 
 
 def _ensure_scored() -> pd.DataFrame:
     df = _ensure_loaded()
     if "uplift" not in df.columns:
         _run_model()
-    return STATE.df
+    return get_state().df
 
 
 def _ensure_segmented() -> pd.DataFrame:
     df = _ensure_scored()
     if "segment" not in df.columns:
         _segment()
-    return STATE.df
+    return get_state().df
 
 
 # --- Saf (LLM'siz) uygulamalar: testlerden de doğrudan çağrılır ---------------
 
 def _load(path: str | None) -> dict:
+    st = get_state()
+    if path is None and st.df is not None:
+        # Zaten yüklü veri varsa (ör. Streamlit'te üretilmiş) onu koru.
+        return _summary(st.df, st.source)
     p = Path(path) if path else config.DEFAULT_DATA_PATH
     if p.exists():
         df = pd.read_csv(p)
@@ -74,9 +90,18 @@ def _load(path: str | None) -> dict:
         p.parent.mkdir(parents=True, exist_ok=True)
         df.to_csv(p, index=False)
         source = f"{p} (sentetik veri üretildi)"
-    STATE.reset()
-    STATE.df, STATE.source = df, source
+    return set_dataframe(df, source)
 
+
+def set_dataframe(df: pd.DataFrame, source: str) -> dict:
+    """Veriyi oturuma yükler (önceki model/segmentler sıfırlanır) ve özet döner."""
+    st = get_state()
+    st.reset()
+    st.df, st.source = df, source
+    return _summary(df, source)
+
+
+def _summary(df: pd.DataFrame, source: str | None) -> dict:
     visible = [c for c in df.columns if c not in _HIDDEN_COLS]
     num = df[[c for c in config.FEATURES if c != "channel_preference"]].describe().T[["mean", "min", "max"]]
     return {
@@ -98,9 +123,9 @@ def _run_model() -> dict:
     df = _ensure_loaded()
     df = df.drop(columns=["p_treat", "p_control", "uplift", "segment"], errors="ignore")
     model = TLearner().fit(df)
-    STATE.df = df.join(model.predict(df))
-    STATE.model = model
-    u = STATE.df["uplift"]
+    get_state().df = df.join(model.predict(df))
+    get_state().model = model
+    u = get_state().df["uplift"]
     return {
         "model": "T-Learner (GradientBoosting x2)",
         **model.metrics_,
@@ -123,7 +148,7 @@ def _segment(
         "sure_thing_baseline": config.SURE_THING_BASELINE if sure_thing_baseline is None else sure_thing_baseline,
     }
     df["segment"] = assign_segments(df, **th)
-    STATE.thresholds = th
+    get_state().thresholds = th
     counts = df["segment"].value_counts().reindex(config.SEGMENTS, fill_value=0)
     out = {
         "esikler": th,
@@ -196,7 +221,7 @@ def _explain(customer_id: int) -> dict:
     feats = {c: (row[c].item() if hasattr(row[c], "item") else row[c]) for c in config.FEATURES}
     # Müşterinin en önemli sayısal özelliklerde ortalamadan sapması
     numeric = [c for c in config.FEATURES if c != "channel_preference"]
-    imp = STATE.model.feature_importance_
+    imp = get_state().model.feature_importance_
     top = [c for c in imp.index if c in numeric][:5]
     deviations = {
         c: {
@@ -223,10 +248,10 @@ def _explain(customer_id: int) -> dict:
 
 @beta_tool
 def load_customers(path: str | None = None) -> str:
-    """Müşteri verisini yükler ve özetler. Dosya yoksa sentetik veri üretir.
+    """Müşteri verisini yükler ve özetler. Veri zaten yüklüyse onu özetler; hiç veri yoksa sentetik veri üretir.
 
     Args:
-        path: CSV dosya yolu. Boş bırakılırsa varsayılan veri kullanılır.
+        path: CSV dosya yolu. Boş bırakılırsa mevcut/varsayılan veri kullanılır.
     """
     return _dump(_load(path))
 
@@ -306,3 +331,22 @@ ALL_TOOLS = [
     generate_strategy,
     explain_customer,
 ]
+
+
+TOOL_REGISTRY = {t.name: t for t in ALL_TOOLS}
+
+
+def tool_schemas() -> list[dict]:
+    """Sağlayıcıdan bağımsız şemalar: name, description, input_schema (JSON Schema)."""
+    return [{"name": t.name, "description": t.description, "input_schema": t.input_schema} for t in ALL_TOOLS]
+
+
+def call_tool(name: str, args: dict) -> str:
+    """Aracı adıyla çalıştırır; hata olursa JSON hata mesajı döner (model düzeltebilsin diye)."""
+    tool = TOOL_REGISTRY.get(name)
+    if tool is None:
+        return _dump({"hata": f"Bilinmeyen araç: {name}"})
+    try:
+        return str(tool.call(args or {}))
+    except Exception as e:  # noqa: BLE001 — hatayı modele geri bildir
+        return _dump({"hata": f"{type(e).__name__}: {e}"})

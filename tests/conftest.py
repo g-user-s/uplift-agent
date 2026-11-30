@@ -26,6 +26,6 @@ def data_file(tmp_path, monkeypatch):
     path = tmp_path / "customers.csv"
     generate(n=3000, seed=1).to_csv(path, index=False)
     monkeypatch.setattr(config, "DEFAULT_DATA_PATH", path)
-    tools.STATE.reset()
+    tools.get_state().reset()
     yield path
-    tools.STATE.reset()
+    tools.get_state().reset()

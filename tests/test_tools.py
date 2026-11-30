@@ -11,7 +11,7 @@ def test_tools_auto_run_missing_steps(data_file):
     # Veri yüklenmeden ROI istenirse yükle → model → segment zinciri çalışır.
     r = call(tools.calculate_roi, budget_tl=5000)
     assert len(r["senaryolar"]) == 3
-    assert "segment" in tools.STATE.df.columns
+    assert "segment" in tools.get_state().df.columns
 
 
 def test_full_flow(data_file):
@@ -47,3 +47,28 @@ def test_tool_schemas():
         "load_customers", "run_uplift_model", "segment_customers",
         "calculate_roi", "generate_strategy", "explain_customer",
     }
+
+
+def test_load_keeps_existing_data(data_file):
+    from uplift.data_generator import generate
+
+    tools.set_dataframe(generate(n=500, seed=3), "ui")
+    assert call(tools.load_customers)["musteri_sayisi"] == 500  # dosyadan yeniden yüklemez
+
+
+def test_state_is_per_context(data_file):
+    import contextvars
+
+    call(tools.load_customers)
+
+    def other():
+        tools.use_state(tools.AgentState())
+        return tools.get_state().df
+
+    assert contextvars.copy_context().run(other) is None
+    assert tools.get_state().df is not None
+
+
+def test_call_tool_errors_are_json():
+    assert json.loads(tools.call_tool("yok", {}))["hata"]
+    assert "hata" in json.loads(tools.call_tool("explain_customer", {"customer_id": "abc"}))
