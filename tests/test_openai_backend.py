@@ -171,3 +171,35 @@ def test_other_fallback_degrades_to_snapshot_when_tools_rejected(data_file):
     assert events[-1].text == "özet"
     assert "tools" in requests[1] and "tools" not in requests[2]
     assert [m["role"] for m in s.messages] == ["system", "user", "assistant"]
+
+
+def test_overload_503_and_connection_error_fall_back(data_file):
+    overloaded = httpx.Response(503, json={"error": {"message": "The model is overloaded."}})
+    requests = []
+    s = _fallback_session([overloaded, _completion({"role": "assistant", "content": "gemma"}, "stop")], requests)
+    events = list(s.send("Müşteri #4821?"))
+    assert "503" in events[0].message and events[-1].text == "gemma"
+    assert requests[1]["model"] == "gemma-4-31b-it"
+
+    def boom(request):
+        raise httpx.ConnectError("bağlantı yok")
+
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            boom(request)
+        return httpx.Response(200, json=_completion({"role": "assistant", "content": "yedek"}, "stop"))
+
+    client = openai.OpenAI(api_key="t", base_url="https://example.test/v1", max_retries=0,
+                           http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    s = create_session("gemini", api_key="t", client=client)
+    assert list(s.send("x"))[-1].text == "yedek"
+
+
+def test_client_error_does_not_fall_back(data_file):
+    bad = httpx.Response(400, json={"error": {"message": "bad"}})
+    s = _fallback_session([bad], [])
+    with pytest.raises(openai.BadRequestError):
+        list(s.send("x"))

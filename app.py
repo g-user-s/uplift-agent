@@ -260,6 +260,25 @@ def _session_key() -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def friendly_error(e: Exception) -> str:
+    """API hatasını kullanıcının anlayacağı dile çevirir."""
+    status = getattr(e, "status_code", None)
+    if status == 429:
+        msg = "Sağlayıcının istek limiti doldu (429). Biraz bekleyip tekrar dene"
+    elif status is not None and status >= 500:
+        msg = f"Sağlayıcı şu an yoğun ya da hata veriyor ({status}). Biraz sonra tekrar dene"
+    elif status in (401, 403):
+        return "API anahtarı geçersiz ya da bu modele erişim yok. Kenar çubuğundaki anahtarı kontrol et."
+    elif status == 404:
+        return f"Model bulunamadı: `{model_name}`. Kenar çubuğundaki model adını kontrol et."
+    elif isinstance(e, ConnectionError) or "Connection" in type(e).__name__ or "Timeout" in type(e).__name__:
+        msg = "Sağlayıcıya bağlanılamadı. Biraz sonra tekrar dene"
+    else:
+        return f"LLM hatası: {type(e).__name__}: {e}"
+    hint = " ya da kenar çubuğundan başka bir model seç." if not fallback_model else " (yedek model de yanıt veremedi)."
+    return msg + hint
+
+
 def get_session():
     key = _session_key()
     if st.session_state.get("llm_key") != key:
@@ -317,8 +336,6 @@ with tab_chat:
             texts, calls = [], []
             try:
                 session = get_session()
-                if limited:
-                    st.session_state.server_msgs += 1
                 with st.status("Düşünüyor...", expanded=False) as status:
                     for ev in session.send(prompt):
                         if isinstance(ev, ToolCall):
@@ -333,6 +350,8 @@ with tab_chat:
                         elif isinstance(ev, Notice):
                             texts.append(f"_{ev.message}_")
                     status.update(label=f"Tamamlandı · {len(calls)} araç çağrısı", state="complete")
+                if limited:  # sadece başarılı yanıtlar sınırdan düşer
+                    st.session_state.server_msgs += 1
                 answer = "\n\n".join(texts) or "_(boş yanıt)_"
                 st.markdown(answer)
                 st.session_state.chat.append({"role": "assistant", "content": answer, "tools": calls})
@@ -340,7 +359,7 @@ with tab_chat:
                 st.error(str(e))
                 st.session_state.chat.pop()
             except Exception as e:  # noqa: BLE001 — API hatasını kullanıcıya göster
-                st.error(f"LLM hatası: {type(e).__name__}: {e}")
+                st.error(friendly_error(e))
                 st.session_state.chat.pop()
 
     if st.session_state.chat and st.button("Sohbeti temizle"):
