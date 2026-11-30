@@ -41,7 +41,7 @@ def test_default_provider(monkeypatch):
 
 def test_fallback_model(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "k")
-    assert resolve("gemini").fallback_model == "gemma-3-27b-it"
+    assert resolve("gemini").fallback_model == "gemma-4-31b-it"
     assert resolve("gemini", fallback_model="").fallback_model is None  # boş = kapalı
     monkeypatch.setenv("LLM_FALLBACK_MODEL", "gemma-x")
     assert resolve("gemini").fallback_model == "gemma-x"

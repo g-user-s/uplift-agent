@@ -46,7 +46,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--base-url", default=None, help="OpenAI-uyumlu API adresi (custom için)")
     parser.add_argument(
         "--fallback-model", default=None,
-        help='Ana model istek limitine takılırsa kullanılacak model (Gemini için varsayılan gemma-3-27b-it; "" kapatır)',
+        help='Ana model istek limitine takılırsa kullanılacak model (Gemini için varsayılan gemma-4-31b-it; "" kapatır)',
     )
     return parser.parse_args(argv)
 

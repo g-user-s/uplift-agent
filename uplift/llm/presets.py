@@ -42,7 +42,7 @@ PRESETS: dict[str, Preset] = {
             # OpenAI-uyumlu endpoint'te reasoning_effort, Gemini'nin thinking_level ayarına karşılık gelir.
             request_params={"reasoning_effort": "high"},
             # Ücretsiz kotada limit dolarsa aynı anahtarla Gemma'ya geç.
-            fallback_model="gemma-3-27b-it",
+            fallback_model="gemma-4-31b-it",
         ),
         Preset("custom", "Diğer OpenAI-uyumlu API", "openai", "", "LLM_API_KEY", None, needs_api_key=False),
     ]

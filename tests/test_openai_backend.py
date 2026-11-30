@@ -99,7 +99,7 @@ def _rate_limited(retry_after="30"):
     return httpx.Response(429, json={"error": {"message": "quota"}}, headers={"retry-after": retry_after})
 
 
-def _fallback_session(replies, requests, fallback="gemma-3-27b-it"):
+def _fallback_session(replies, requests, fallback="gemma-4-31b-it"):
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(json.loads(request.content))
         reply = replies[len(requests) - 1]
@@ -121,36 +121,32 @@ def test_rate_limit_falls_back_with_tools(data_file):
         _completion({"role": "assistant", "content": "ikinci"}, "stop"),
     ]
     requests = []
-    s = _fallback_session(replies, requests)
+    s = _fallback_session(replies, requests, fallback="yedek-model")
     events = list(s.send("Müşteri #7?"))
 
-    assert isinstance(events[0], Notice) and "gemma-3-27b-it" in events[0].message
+    assert isinstance(events[0], Notice) and "yedek-model" in events[0].message
     assert [type(e) for e in events[1:]] == [ToolCall, ToolResult, Text]
     assert requests[0]["model"] == "gemini-4-hydrogen" and requests[0]["reasoning_effort"] == "high"
-    assert requests[1]["model"] == "gemma-3-27b-it" and "reasoning_effort" not in requests[1]
+    assert requests[1]["model"] == "yedek-model" and "reasoning_effort" not in requests[1]
     assert "tools" in requests[1]
     # Geçmişte limit hatasından kalan yarım tur yok
     assert [m["role"] for m in s.messages] == ["system", "user", "assistant", "tool", "assistant"]
 
     events = list(s.send("devam"))
-    assert requests[3]["model"] == "gemma-3-27b-it"
+    assert requests[3]["model"] == "yedek-model"
     assert events[-1].text == "ikinci"
 
 
-def test_fallback_without_tool_support_uses_data_snapshot(data_file):
-    bad = httpx.Response(400, json={"error": {"message": "Function calling is not enabled for this model"}})
-    replies = [
-        _rate_limited(),
-        bad,
-        _completion({"role": "assistant", "content": "Özetten yanıt"}, "stop"),
-    ]
+def test_gemma_fallback_uses_data_snapshot_in_one_request(data_file):
+    replies = [_rate_limited(), _completion({"role": "assistant", "content": "Özetten yanıt"}, "stop")]
     requests = []
-    s = _fallback_session(replies, requests)
+    s = _fallback_session(replies, requests)  # gemma-4-31b-it
     events = list(s.send("50.000 TL bütçeyle müşteri #7 için ne yapmalıyım?"))
 
     assert events[-1].text == "Özetten yanıt"
-    last = requests[2]
-    assert last["model"] == "gemma-3-27b-it" and "tools" not in last
+    assert len(requests) == 2  # 429 + tek Gemma isteği; araç denemesi yok
+    last = requests[1]
+    assert last["model"] == "gemma-4-31b-it" and "tools" not in last
     assert [m["role"] for m in last["messages"]] == ["user"]  # sistem rolü yok
     prompt = last["messages"][0]["content"]
     assert "Persuadable" in prompt and '"customer_id": 7' in prompt
@@ -163,3 +159,14 @@ def test_rate_limit_without_fallback_raises(data_file):
     with pytest.raises(openai.RateLimitError):
         list(s.send("x"))
     assert [m["role"] for m in s.messages] == ["system"]
+
+
+def test_other_fallback_degrades_to_snapshot_when_tools_rejected(data_file):
+    bad = httpx.Response(400, json={"error": {"message": "Function calling is not enabled for this model"}})
+    replies = [_rate_limited(), bad, _completion({"role": "assistant", "content": "özet"}, "stop")]
+    requests = []
+    s = _fallback_session(replies, requests, fallback="yedek-model")
+    events = list(s.send("Müşteri #7?"))
+    assert events[-1].text == "özet"
+    assert "tools" in requests[1] and "tools" not in requests[2]
+    assert [m["role"] for m in s.messages] == ["system", "user", "assistant"]

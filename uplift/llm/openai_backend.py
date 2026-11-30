@@ -79,7 +79,10 @@ class OpenAICompatSession:
         self.request_params = dict(cfg.preset.request_params)
         self.fallback_params = dict(cfg.preset.fallback_request_params)
         self._fallback_until = 0.0  # bu zamana kadar doğrudan yedek model kullanılır
-        self._fallback_uses_tools = True  # yedek model araçları reddederse False olur
+        # Gemma modelleri doğrudan veri özetiyle çağrılır: tek istek, ~2K token (ücretsiz kotada 16K token/dk
+        # sınırına sığar; araçlı döngü soru başına 4-5 istek ve ~10K token harcar). Diğer yedekler önce
+        # araçlarla denenir, reddederlerse veri özetine geçilir.
+        self._fallback_uses_tools = not (self.fallback_model or "").lower().startswith("gemma")
 
     def send(self, user_text: str) -> Iterator[Event]:
         checkpoint = len(self.messages)

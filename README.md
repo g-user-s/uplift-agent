@@ -172,7 +172,7 @@ python agent.py --provider custom --base-url http://localhost:11434/v1 --model l
 
 `--provider` verilmezse `LLM_PROVIDER`, o da yoksa anahtarı tanımlı ilk sağlayıcı seçilir.
 
-**Limit dolarsa yedek model:** Ücretsiz kotada ana model istek limitine (HTTP 429) takılırsa yanıt aynı anahtarla yedek modelden üretilir; Gemini için varsayılan yedek `gemma-3-27b-it`. Sonraki istekler, sunucunun bildirdiği bekleme süresi (yoksa 60 sn) boyunca doğrudan yedeğe gider. Yedek model araç çağırmayı ya da sistem talimatını reddederse, agent veri özetini (segmentler, ROI, profiller, sorulan müşteri ve bütçe) hazırlayıp tek istekle gönderir. Değiştirmek için `--fallback-model`, `LLM_FALLBACK_MODEL` veya Streamlit'teki "Yedek model" alanı; boş bırakmak yedeği kapatır.
+**Limit dolarsa yedek model:** Ücretsiz kotada ana model istek limitine (HTTP 429) takılırsa yanıt aynı anahtarla yedek modelden üretilir; Gemini için varsayılan yedek `gemma-4-31b-it`. Sonraki istekler, sunucunun bildirdiği bekleme süresi (yoksa 60 sn) boyunca doğrudan yedeğe gider. Gemma modellerine araç döngüsü yerine veri özeti (segmentler, ROI, profiller, sorulan müşteri ve bütçe) tek istekle gönderilir: soru başına ~2K token, ücretsiz kotanın 16K token/dakika sınırına rahat sığar. Başka bir yedek model önce araçlarla denenir; araçları reddederse aynı veri özetine geçilir. Değiştirmek için `--fallback-model`, `LLM_FALLBACK_MODEL` veya Streamlit'teki "Yedek model" alanı; boş bırakmak yedeği kapatır.
 
 Ayrıntılar:
 - **Anthropic:** adaptive thinking, `effort: medium`, prompt caching, reddedilen isteklerde sunucu taraflı otomatik model yedeği.
