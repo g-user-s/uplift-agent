@@ -8,7 +8,7 @@ endpoint'i), Groq, OpenRouter, Ollama vb. her servisle çalışır.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -20,6 +20,8 @@ class Preset:
     api_key_env: str
     base_url: str | None = None
     needs_api_key: bool = True
+    # İsteğe eklenen sağlayıcıya özel parametreler (ör. Gemini düşünme seviyesi)
+    request_params: dict = field(default_factory=dict)
 
 
 PRESETS: dict[str, Preset] = {
@@ -27,10 +29,15 @@ PRESETS: dict[str, Preset] = {
     for p in [
         Preset("anthropic", "Anthropic (Claude)", "anthropic", "claude-opus-5-5", "ANTHROPIC_API_KEY"),
         Preset("openai", "OpenAI", "openai", "gpt-5", "OPENAI_API_KEY"),
-        Preset("deepseek", "DeepSeek", "openai", "deepseek-chat", "DEEPSEEK_API_KEY", "https://api.deepseek.com"),
         Preset(
-            "gemini", "Google Gemini", "openai", "gemini-2.5-flash", "GEMINI_API_KEY",
+            "deepseek", "DeepSeek", "openai", "deepseek-flash", "DEEPSEEK_API_KEY", "https://api.deepseek.com",
+            request_params={"reasoning_effort": "high", "extra_body": {"thinking": {"type": "enabled"}}},
+        ),
+        Preset(
+            "gemini", "Google Gemini", "openai", "gemini-4-hydrogen", "GEMINI_API_KEY",
             "https://generativelanguage.googleapis.com/v1beta/openai/",
+            # OpenAI-uyumlu endpoint'te reasoning_effort, Gemini'nin thinking_level ayarına karşılık gelir.
+            request_params={"reasoning_effort": "high"},
         ),
         Preset("custom", "Diğer OpenAI-uyumlu API", "openai", "", "LLM_API_KEY", None, needs_api_key=False),
     ]

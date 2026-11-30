@@ -59,6 +59,7 @@ class OpenAICompatSession:
         self.client = client or openai.OpenAI(api_key=cfg.api_key or "not-needed", base_url=cfg.base_url)
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
         self.tools = openai_tools()
+        self.request_params = dict(cfg.preset.request_params)
 
     def send(self, user_text: str) -> Iterator[Event]:
         checkpoint = len(self.messages)
@@ -71,7 +72,9 @@ class OpenAICompatSession:
 
     def _run(self) -> Iterator[Event]:
         for _ in range(MAX_ITERATIONS):
-            resp = self.client.chat.completions.create(model=self.model, messages=self.messages, tools=self.tools)
+            resp = self.client.chat.completions.create(
+                model=self.model, messages=self.messages, tools=self.tools, **self.request_params
+            )
             choice = resp.choices[0]
             msg = choice.message
 

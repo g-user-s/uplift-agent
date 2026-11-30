@@ -12,7 +12,7 @@ from uplift.llm.openai_backend import openai_tools
 
 def _completion(message, finish_reason):
     return {
-        "id": "chatcmpl-1", "object": "chat.completion", "created": 0, "model": "deepseek-chat",
+        "id": "chatcmpl-1", "object": "chat.completion", "created": 0, "model": "deepseek-flash",
         "choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
         "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
     }
@@ -49,7 +49,9 @@ def test_tool_loop_with_deepseek_preset(data_file):
     assert [type(e) for e in events] == [ToolCall, ToolResult, ToolCall, ToolResult, Text]
     assert events[1].ok and not events[3].ok  # bozuk JSON → hata sonucu, döngü devam eder
     assert requests[0]["url"].startswith("https://api.deepseek.com")
-    assert requests[0]["body"]["model"] == "deepseek-chat"
+    assert requests[0]["body"]["model"] == "deepseek-flash"
+    assert requests[0]["body"]["reasoning_effort"] == "high"
+    assert requests[0]["body"]["thinking"] == {"type": "enabled"}  # extra_body gövdeye eklenir
     assert {t["function"]["name"] for t in requests[0]["body"]["tools"]} >= {"explain_customer"}
 
     second = requests[1]["body"]["messages"]
@@ -64,6 +66,8 @@ def test_gemini_and_custom_presets(data_file):
     s = _session([_completion({"role": "assistant", "content": "selam"}, "stop")], requests, provider="gemini")
     assert [e.text for e in s.send("selam")] == ["selam"]
     assert "generativelanguage.googleapis.com" in requests[0]["url"]
+    assert requests[0]["body"]["model"] == "gemini-4-hydrogen"
+    assert requests[0]["body"]["reasoning_effort"] == "high"
 
     requests = []
     s = _session([_completion({"role": "assistant", "content": "ok"}, "stop")], requests,
@@ -71,6 +75,7 @@ def test_gemini_and_custom_presets(data_file):
     list(s.send("x"))
     assert requests[0]["url"].startswith("http://localhost:11434/v1")
     assert requests[0]["body"]["model"] == "llama3.1"
+    assert "reasoning_effort" not in requests[0]["body"]
 
 
 def test_rollback_on_api_error(data_file):

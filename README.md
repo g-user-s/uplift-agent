@@ -4,6 +4,25 @@
 
 ---
 
+## Canlı Demo
+
+🔗 **Demo linki:** _Streamlit Community Cloud'a deploy edildikten sonra eklenecek._
+
+Demoda dashboard ve müşteri sekmesi anahtarsız çalışır. Agent sohbeti için kenar çubuğuna kendi API anahtarınızı girin (Anthropic, OpenAI, DeepSeek, Gemini veya OpenAI-uyumlu herhangi bir servis); anahtar sadece tarayıcı oturumunuzda tutulur.
+
+<details>
+<summary>Streamlit Community Cloud'a deploy</summary>
+
+1. [share.streamlit.io](https://share.streamlit.io) → GitHub ile giriş → **Create app**
+2. Repository `g-user-s/uplift-agent`, branch `main`, main file `app.py`
+3. **Advanced settings** → Python 3.12
+4. (Opsiyonel) **Secrets** — `.streamlit/secrets.toml.example`'daki gibi bir sağlayıcı anahtarı. ⚠️ Buraya konan anahtarı demo linkini açan herkes kullanabilir; `DEMO_MAX_MESSAGES` (varsayılan 10) oturum başına mesaj sayısını sınırlar. Ziyaretçi kendi anahtarını girerse sınır uygulanmaz.
+5. **Deploy** → `https://<isim>.streamlit.app`
+
+</details>
+
+---
+
 ## Projenin Özü
 
 Bir kampanya başlatmadan önce şu soruyu soruyoruz:
@@ -139,15 +158,15 @@ Agent iki backend ile çalışır; araç tanımları tek yerden (`uplift/tools.p
 |---|---|---|---|
 | `anthropic` | Anthropic SDK Tool Runner | `ANTHROPIC_API_KEY` | `claude-opus-5-5` |
 | `openai` | OpenAI-uyumlu | `OPENAI_API_KEY` | `gpt-5` |
-| `deepseek` | OpenAI-uyumlu (`api.deepseek.com`) | `DEEPSEEK_API_KEY` | `deepseek-chat` |
-| `gemini` | OpenAI-uyumlu (Google'ın OpenAI endpoint'i) | `GEMINI_API_KEY` | `gemini-2.5-flash` |
+| `deepseek` | OpenAI-uyumlu (`api.deepseek.com`), düşünme modu açık, `reasoning_effort: high` | `DEEPSEEK_API_KEY` | `deepseek-flash` |
+| `gemini` | OpenAI-uyumlu (Google'ın OpenAI endpoint'i), düşünme seviyesi `high` | `GEMINI_API_KEY` | `gemini-4-hydrogen` |
 | `custom` | OpenAI-uyumlu, adres sizden (Groq, OpenRouter, Ollama, vLLM, ...) | `LLM_API_KEY` (opsiyonel) | siz seçersiniz |
 
 Varsayılan modeller sadece başlangıç değeridir; `--model`, `LLM_MODEL` veya Streamlit'teki model kutusuyla değiştirin.
 
 ```bash
 python agent.py --provider deepseek
-python agent.py --provider gemini --model gemini-2.5-pro
+python agent.py --provider gemini
 python agent.py --provider custom --base-url http://localhost:11434/v1 --model llama3.1
 ```
 
@@ -256,7 +275,7 @@ python agent.py          # veya terminal
 
 ```bash
 python -m uplift.data_generator -n 20000 --seed 1   # farklı veri üret (data/customers.csv)
-pytest                                              # testler (API anahtarı gerekmez)
+pip install -r requirements-dev.txt && pytest       # testler (API anahtarı gerekmez)
 ```
 
 ---
