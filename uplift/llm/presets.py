@@ -41,8 +41,9 @@ PRESETS: dict[str, Preset] = {
             "https://generativelanguage.googleapis.com/v1beta/openai/",
             # OpenAI-uyumlu endpoint'te reasoning_effort, Gemini'nin thinking_level ayarına karşılık gelir.
             request_params={"reasoning_effort": "high"},
-            # Ücretsiz kotada limit dolarsa aynı anahtarla Gemma'ya geç.
+            # Ücretsiz kotada limit dolarsa aynı anahtarla Gemma 4'e geç (AI Studio: thinking_level HIGH).
             fallback_model="gemma-4-31b-it",
+            fallback_request_params={"reasoning_effort": "high"},
         ),
         Preset("custom", "Diğer OpenAI-uyumlu API", "openai", "", "LLM_API_KEY", None, needs_api_key=False),
     ]

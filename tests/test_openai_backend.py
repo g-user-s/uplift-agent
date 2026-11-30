@@ -127,7 +127,7 @@ def test_rate_limit_falls_back_with_tools(data_file):
     assert isinstance(events[0], Notice) and "yedek-model" in events[0].message
     assert [type(e) for e in events[1:]] == [ToolCall, ToolResult, Text]
     assert requests[0]["model"] == "gemini-4-hydrogen" and requests[0]["reasoning_effort"] == "high"
-    assert requests[1]["model"] == "yedek-model" and "reasoning_effort" not in requests[1]
+    assert requests[1]["model"] == "yedek-model" and requests[1]["reasoning_effort"] == "high"
     assert "tools" in requests[1]
     # Geçmişte limit hatasından kalan yarım tur yok
     assert [m["role"] for m in s.messages] == ["system", "user", "assistant", "tool", "assistant"]
@@ -147,6 +147,7 @@ def test_gemma_fallback_uses_data_snapshot_in_one_request(data_file):
     assert len(requests) == 2  # 429 + tek Gemma isteği; araç denemesi yok
     last = requests[1]
     assert last["model"] == "gemma-4-31b-it" and "tools" not in last
+    assert last["reasoning_effort"] == "high"  # Gemma 4 thinking_level HIGH
     assert [m["role"] for m in last["messages"]] == ["user"]  # sistem rolü yok
     prompt = last["messages"][0]["content"]
     assert "Persuadable" in prompt and '"customer_id": 7' in prompt
