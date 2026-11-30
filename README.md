@@ -96,13 +96,18 @@ Agent:
 ## Teknik Mimari
 
 ```
+agent.py               # Kısayol: python agent.py
 uplift/
-├── agent.py          # Ana agent — Claude ile konuşur, tools'u çağırır
-├── tools.py          # 6 araç: veri, model, segment, ROI, strateji, açıklama
-├── model.py          # Uplift modeli (T-Learner: iki ayrı ML modeli)
-├── data_generator.py # Gerçekçi sentetik müşteri verisi üretici
-├── requirements.txt  # anthropic, scikit-learn, pandas, numpy
-└── .env.example      # ANTHROPIC_API_KEY
+├── agent.py           # CLI agent — Claude (Tool Runner) araçları çağırır, sohbet geçmişini tutar
+├── tools.py           # 6 araç: veri, model, segment, ROI, strateji, açıklama
+├── model.py           # Uplift modeli (T-Learner: iki ayrı GradientBoosting) + Qini
+├── segments.py        # 4 segment kuralı
+├── roi.py             # Maliyet / ek gelir / ROI + bütçe kısıtlı hedefleme
+├── data_generator.py  # Gerçekçi sentetik müşteri verisi (gizli gerçek segment ile)
+└── config.py          # Eşikler, mesaj maliyeti, sepet tutarı, model adı
+tests/                 # pytest — API anahtarı gerektirmez
+requirements.txt
+.env.example           # ANTHROPIC_API_KEY
 ```
 
 ### Uplift Modeli: T-Learner
@@ -113,11 +118,23 @@ uplift/
 - **Uplift skoru** = T(müşteri) - C(müşteri)
 
 ```
-Uplift > +0.10  → Persuadable  (iletişim kur)
-Uplift > +0.03  → Sure Thing   (iletişim kurma)
-Uplift < -0.05  → Do Not Disturb (kesinlikle kurma)
-Diğerleri       → Lost Cause   (iletişim kurma)
+Uplift ≥ +0.10                       → Persuadable    (iletişim kur)
+Uplift ≤ −0.05                       → Do Not Disturb (kesinlikle kurma)
+Diğerleri, P(C) ≥ 0.50               → Sure Thing     (iletişim kurma, zaten alacak)
+Diğerleri, P(C) < 0.50               → Lost Cause     (iletişim kurma)
 ```
+
+> **Not:** Sure Thing ile Lost Cause'u uplift ayıramaz — ikisinde de uplift ≈ 0.
+> Fark **baz olasılıktadır**: C modelinin verdiği "teklif almadan satın alma
+> olasılığı" (P(C)). Eşikler `uplift/config.py`'de; agent da `segment_customers`
+> aracıyla farklı eşikler deneyebilir.
+
+### Agent Altyapısı
+
+- Anthropic Python SDK **Tool Runner** (`client.beta.messages.tool_runner` + `@beta_tool`)
+- Model: `claude-opus-5-5`, adaptive thinking, `effort: medium`
+- Reddedilen isteklerde sunucu taraflı otomatik model yedeği (`fallbacks: "default"`)
+- Araçlar Claude'a tüm tabloyu değil kısa JSON özetler döner; eksik adımları (yükle → model → segment) kendileri tamamlar
 
 ---
 
@@ -137,13 +154,27 @@ Agent'ı test etmek için gerçekçi müşteri verisi üretiyoruz:
 | satisfaction_score | Memnuniyet puanı |
 | treatment | Önceki kampanyada teklif aldı mı? |
 | converted | Satın aldı mı? |
+| true_segment, true_uplift | *Gizli gerçek değerler* — sadece modelin doğruluğunu ölçmek için; modele ve Claude'a verilmez |
+
+Gerçek segment oranları README'deki örnekle uyumlu kalibre edilmiştir (≈ %21 Persuadable, %34 Sure Thing, %38 Lost Cause, %7 Do Not Disturb).
+
+### Sentetik Veride Ölçülen Sonuçlar (10.000 müşteri, seed=42)
+
+| Senaryo | Hedeflenen | Maliyet | Beklenen ek dönüşüm | Net kazanç | ROI |
+|---|---|---|---|---|---|
+| Herkese gönder | 10.000 | 50.000 TL | 759 | 139.667 TL | 2,8x |
+| Sadece Persuadable | 3.631 | 18.155 TL | 828 | 188.786 TL | 10,4x |
+| 50.000 TL bütçe, uplift sıralı | 6.249 | 31.245 TL | 974 | 212.346 TL | 6,8x |
+
+Varsayımlar: mesaj 5 TL, ortalama sepet 250 TL. "Herkese gönder" senaryosu Do Not Disturb'leri de hedeflediği için daha az ek dönüşüm getiriyor.
+Segment doğruluğu (gerçek tiple eşleşme): **%60** (rastgele: %25). Bu sayılar sentetik veriye aittir; gerçek veride yeniden ölçülmelidir.
 
 ---
 
 ## Hackathon Demo Senaryosu
 
 ```
-1. Terminali aç: python agent.py
+1. Terminali aç: python agent.py   (veri yoksa otomatik üretilir)
 2. Agent başlar ve veriyi yükler
 3. Kullanıcı sorar: "Bu ay kime ulaşmalıyım?"
 4. Agent düşünür, tools'ları çağırır, segmentleri gösterir
@@ -185,6 +216,13 @@ pip install -r requirements.txt
 cp .env.example .env
 # .env dosyasına ANTHROPIC_API_KEY ekle
 python agent.py
+```
+
+İsteğe bağlı:
+
+```bash
+python -m uplift.data_generator -n 20000 --seed 1   # farklı veri üret (data/customers.csv)
+pytest                                              # testler (API anahtarı gerekmez)
 ```
 
 ---

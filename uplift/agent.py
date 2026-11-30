@@ -39,15 +39,14 @@ Segmentler:
 console = Console()
 
 
+NO_CREDENTIALS_MSG = (
+    "[red]Anthropic kimlik bilgisi bulunamadı.[/red] .env dosyasına ANTHROPIC_API_KEY ekleyin "
+    "(bkz. .env.example) veya `ant auth login` çalıştırın."
+)
+
+
 def _client() -> anthropic.Anthropic:
-    try:
-        return anthropic.Anthropic()
-    except TypeError:  # kimlik bilgisi bulunamadı
-        console.print(
-            "[red]Anthropic kimlik bilgisi bulunamadı.[/red] .env dosyasına ANTHROPIC_API_KEY ekleyin "
-            "(bkz. .env.example) veya `ant auth login` çalıştırın."
-        )
-        sys.exit(1)
+    return anthropic.Anthropic()
 
 
 def run_turn(client: anthropic.Anthropic, history: list[BetaMessageParam]) -> None:
@@ -113,7 +112,13 @@ def main() -> None:
         try:
             run_turn(client, history)
         except anthropic.AuthenticationError:
-            console.print("[red]API anahtarı geçersiz veya eksik. .env dosyasına ANTHROPIC_API_KEY ekleyin.[/red]")
+            console.print("[red]API anahtarı geçersiz.[/red] .env dosyasındaki ANTHROPIC_API_KEY'i kontrol edin.")
+            sys.exit(1)
+        except TypeError as e:
+            # SDK, hiç kimlik bilgisi yoksa ilk istekte TypeError fırlatır.
+            if "authentication method" not in str(e):
+                raise
+            console.print(NO_CREDENTIALS_MSG)
             sys.exit(1)
         except anthropic.RateLimitError:
             console.print("[yellow]Hız limitine takıldı, biraz bekleyip tekrar deneyin.[/yellow]")
