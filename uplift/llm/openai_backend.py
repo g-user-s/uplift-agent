@@ -52,11 +52,20 @@ def openai_tools() -> list[dict]:
     ]
 
 
-FALLBACK_COOLDOWN_S = 60.0
+FALLBACK_COOLDOWN_S = 60.0  # limit (429) sonrası, sunucu süre bildirmezse
+OVERLOAD_COOLDOWN_S = 30.0  # aşırı yük / sunucu hatası (5xx) / bağlantı sorunu sonrası
+
+# Bu hatalarda ana model o an yanıt veremiyor demektir: yedek model varsa ona geçilir.
+#   RateLimitError (429): kota/istek limiti
+#   InternalServerError (5xx): ör. 503 "model aşırı yüklü"
+#   APIConnectionError: bağlantı koptu / zaman aşımı
+FALLBACK_ERRORS = (openai.RateLimitError, openai.InternalServerError, openai.APIConnectionError)
 
 
-def _retry_after(err: openai.RateLimitError) -> float:
-    """Sunucunun önerdiği bekleme süresi (saniye); yoksa varsayılan."""
+def _cooldown(err: Exception) -> float:
+    """Ana modelin yeniden deneneceği zamana kadar bekleme (saniye)."""
+    if not isinstance(err, openai.RateLimitError):
+        return OVERLOAD_COOLDOWN_S
     try:
         value = float(err.response.headers.get("retry-after", ""))
     except (TypeError, ValueError, AttributeError):
@@ -64,12 +73,20 @@ def _retry_after(err: openai.RateLimitError) -> float:
     return min(max(value, 10.0), 3600.0)
 
 
+def _reason(err: Exception) -> str:
+    if isinstance(err, openai.RateLimitError):
+        return "istek limitine takıldı (429)"
+    if isinstance(err, openai.APIStatusError):
+        return f"şu an yanıt veremiyor ({err.status_code})"
+    return "bağlantı hatası verdi"
+
+
 class OpenAICompatSession:
     def __init__(self, cfg: ResolvedConfig, client: openai.OpenAI | None = None) -> None:
         self.provider = cfg.preset.key
         self.model = cfg.model
         self.fallback_model = cfg.fallback_model
-        # Yedek model varsa 429'da SDK'nın bekleyip tekrar denemesi yerine hemen yedeğe geçilir.
+        # Yedek model varsa 429/5xx'te SDK'nın bekleyip tekrar denemesi yerine hemen yedeğe geçilir.
         # Yerel servisler (ör. Ollama) anahtar istemeyebilir; SDK yine de bir değer bekler.
         self.client = client or openai.OpenAI(
             api_key=cfg.api_key or "not-needed", base_url=cfg.base_url, max_retries=0 if self.fallback_model else 2
@@ -95,17 +112,17 @@ class OpenAICompatSession:
 
     def _run(self, user_text: str, checkpoint: int) -> Iterator[Event]:
         if self.fallback_model and time.monotonic() < self._fallback_until:
-            yield Notice("info", f"{self.model} limiti hâlâ dolu; yanıt {self.fallback_model} ile üretiliyor.")
+            yield Notice("info", f"{self.model} az önce yanıt veremedi; bu yanıt {self.fallback_model} ile üretiliyor.")
             yield from self._run_fallback(user_text, checkpoint)
             return
         try:
             yield from self._tool_loop(self.model, self.request_params)
-        except openai.RateLimitError as e:
+        except FALLBACK_ERRORS as e:
             if not self.fallback_model:
                 raise
-            self._fallback_until = time.monotonic() + _retry_after(e)
+            self._fallback_until = time.monotonic() + _cooldown(e)
             del self.messages[checkpoint + 1:]  # yarım kalan turu at, kullanıcı mesajı kalsın
-            yield Notice("warning", f"{self.model} istek limitine takıldı; bu yanıt {self.fallback_model} ile üretiliyor.")
+            yield Notice("warning", f"{self.model} {_reason(e)}; bu yanıt {self.fallback_model} ile üretiliyor.")
             yield from self._run_fallback(user_text, checkpoint)
 
     def _run_fallback(self, user_text: str, checkpoint: int) -> Iterator[Event]:

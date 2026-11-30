@@ -113,3 +113,24 @@ def test_gemini_fallback_model_is_passed(app, monkeypatch):
     app.chat_input[0].set_value("selam").run()
     assert calls[-1]["fallback_model"] == "gemma-4-31b-it"
     assert any("limit dolarsa" in c.value for c in app.caption)
+
+
+def test_failed_request_does_not_use_message_quota(app, monkeypatch):
+    import openai
+
+    class Failing:
+        provider, model, fallback_model = "fake", "m", None
+
+        def send(self, text):
+            import httpx2
+
+            raise openai.APIConnectionError(request=httpx2.Request("POST", "https://example.test"))
+            yield  # noqa
+
+    monkeypatch.setenv("DEMO_MAX_MESSAGES", "2")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sunucu")
+    monkeypatch.setattr(uplift.llm, "create_session", lambda provider, **kw: Failing())
+    app.run()
+    app.chat_input[0].set_value("x").run()
+    assert any("bağlanılamadı" in e.value for e in app.error)
+    assert any("kalan 2/2" in c.value for c in app.caption)
