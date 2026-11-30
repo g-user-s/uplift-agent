@@ -44,6 +44,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--provider", choices=list(PRESETS), default=None, help="LLM sağlayıcısı")
     parser.add_argument("--model", default=None, help="Model adı (varsayılan: preset)")
     parser.add_argument("--base-url", default=None, help="OpenAI-uyumlu API adresi (custom için)")
+    parser.add_argument(
+        "--fallback-model", default=None,
+        help='Ana model istek limitine takılırsa kullanılacak model (Gemini için varsayılan gemma-4-31b-it; "" kapatır)',
+    )
     return parser.parse_args(argv)
 
 
@@ -52,7 +56,7 @@ def main(argv: list[str] | None = None) -> None:
     args = _parse_args(argv)
     provider = args.provider or default_provider()
     try:
-        session = create_session(provider, model=args.model, base_url=args.base_url)
+        session = create_session(provider, model=args.model, base_url=args.base_url, fallback_model=args.fallback_model)
     except (MissingCredentialsError, ValueError) as e:
         console.print(f"[red]{e}[/red]")
         sys.exit(1)
@@ -61,7 +65,9 @@ def main(argv: list[str] | None = None) -> None:
         Panel.fit(
             "[bold]Uplift Agent[/bold] — Akıllı Müşteri İletişim Motoru\n"
             "\"Herkese ulaşmak değil, doğru kişiye ulaşmak.\"\n\n"
-            f"[dim]Sağlayıcı: {PRESETS[provider].label} · Model: {session.model}\n"
+            f"[dim]Sağlayıcı: {PRESETS[provider].label} · Model: {session.model}"
+            + (f" (limit dolarsa {session.fallback_model})" if getattr(session, "fallback_model", None) else "")
+            + "\n"
             "Örnek: Bu ay kime ulaşmalıyım? · Müşteri #4821 hakkında ne düşünüyorsun? · "
             "50.000 TL bütçem var, en iyi strateji ne?\nÇıkış: exit[/dim]",
             border_style="green",

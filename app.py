@@ -124,6 +124,13 @@ with st.sidebar:
             "Base URL", value=preset.base_url or "", key=f"url_{provider}",
             placeholder="https://api.openai.com/v1" if provider == "openai" else "http://localhost:11434/v1",
         ) or None
+    fallback_model = None
+    if preset.backend == "openai":
+        fallback_model = st.text_input(
+            "Yedek model (limit dolarsa)", value=os.getenv("LLM_FALLBACK_MODEL", preset.fallback_model or ""),
+            key=f"fb_{provider}",
+            help="Ana model istek limitine (HTTP 429) takılırsa yanıt bu modelle üretilir. Boş bırakılırsa kapalı.",
+        )
     api_key = st.text_input(
         "API anahtarı", type="password", key=f"key_{provider}",
         help=f"Boş bırakılırsa {preset.api_key_env} ortam değişkeni kullanılır. Anahtar diske yazılmaz.",
@@ -249,14 +256,16 @@ with tab_dash:
 # --- Agent sohbeti ----------------------------------------------------------------
 
 def _session_key() -> str:
-    raw = f"{provider}|{model_name}|{base_url}|{api_key or ''}"
+    raw = f"{provider}|{model_name}|{base_url}|{fallback_model}|{api_key or ''}"
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
 def get_session():
     key = _session_key()
     if st.session_state.get("llm_key") != key:
-        st.session_state.llm = create_session(provider, model=model_name or None, api_key=api_key, base_url=base_url)
+        st.session_state.llm = create_session(
+            provider, model=model_name or None, api_key=api_key, base_url=base_url, fallback_model=fallback_model
+        )
         st.session_state.llm_key = key
         if st.session_state.chat:
             st.session_state.chat.append({"role": "assistant", "content": "_LLM ayarı değişti; yeni sohbet başladı._", "tools": []})
@@ -277,7 +286,9 @@ with tab_chat:
     else:
         key_note = "⚠ anahtar yok — kenar çubuğundaki LLM bölümüne API anahtarını gir"
     st.caption(
-        f"Sağlayıcı: **{preset.label}** · Model: `{model_name or '—'}` · {key_note} · "
+        f"Sağlayıcı: **{preset.label}** · Model: `{model_name or '—'}`"
+        + (f" (limit dolarsa `{fallback_model}`)" if fallback_model else "")
+        + f" · {key_note} · "
         "Agent, dashboard'daki veriyle çalışır."
     )
     for m in st.session_state.chat:

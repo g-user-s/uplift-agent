@@ -8,6 +8,7 @@ istenirse) önceki adımlar otomatik çalıştırılır.
 from __future__ import annotations
 
 import json
+import re
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -149,6 +150,10 @@ def _segment(
     }
     df["segment"] = assign_segments(df, **th)
     get_state().thresholds = th
+    return _segment_summary(df, th)
+
+
+def _segment_summary(df: pd.DataFrame, th: dict | None) -> dict:
     counts = df["segment"].value_counts().reindex(config.SEGMENTS, fill_value=0)
     out = {
         "esikler": th,
@@ -242,6 +247,42 @@ def _explain(customer_id: int) -> dict:
         "belirleyici_ozellikler": deviations,
         "segment_ortalamasi": _profile(df[df.segment == row["segment"]]),
     }
+
+
+_CUSTOMER_ID_RE = re.compile(r"(?:#\s*|m[üu]şteri\s*(?:no\.?|numaras[ıi])?\s*)(\d{1,7})", re.IGNORECASE)
+_BUDGET_RE = re.compile(r"(\d{1,3}(?:[.\s]\d{3})+|\d+)(?:[,]\d+)?\s*(?:bin\s*)?(?:tl|₺|lira)", re.IGNORECASE)
+
+
+def parse_question(question: str) -> tuple[list[int], float | None]:
+    """Sorudaki müşteri numaralarını (#4821, "müşteri 4821") ve TL bütçesini ("50.000 TL", "50 bin TL") çıkarır."""
+    ids = [int(m) for m in _CUSTOMER_ID_RE.findall(question)][:3]
+    budget = None
+    m = _BUDGET_RE.search(question)
+    if m:
+        budget = float(re.sub(r"[.\s]", "", m.group(1)))
+        if re.search(r"bin", m.group(0), re.IGNORECASE):
+            budget *= 1000
+    return ids, budget
+
+
+def context_snapshot(question: str) -> dict:
+    """Araç çağıramayan modeller için: sorunun gerektirebileceği tüm araç çıktılarını tek seferde hazırlar.
+
+    Mevcut segmentler (ve eşikler) korunur; sadece eksik adımlar çalıştırılır.
+    """
+    df = _ensure_segmented()
+    st = get_state()
+    ids, budget = parse_question(question)
+    snap = {
+        "veri": {"kaynak": st.source, "musteri_sayisi": len(df)},
+        "model": dict(st.model.metrics_) if st.model else None,
+        "segmentasyon": _segment_summary(df, st.thresholds),
+        "roi": _roi(budget, None, None),
+        "segment_profilleri": {s: _profile(df[df.segment == s]) for s in config.SEGMENTS if (df.segment == s).any()},
+    }
+    if ids:
+        snap["sorulan_musteriler"] = [_explain(i) for i in ids]
+    return snap
 
 
 # --- Claude'a açılan araçlar ---------------------------------------------------

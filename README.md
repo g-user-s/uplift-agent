@@ -6,7 +6,7 @@
 
 ## Canlı Demo
 
-🔗 **Demo linki:** _Streamlit Community Cloud'a deploy edildikten sonra eklenecek._
+🔗 **Demo:** [uplift-agent.streamlit.app](https://uplift-agent.streamlit.app/)
 
 Demoda dashboard ve müşteri sekmesi anahtarsız çalışır. Agent sohbeti için kenar çubuğuna kendi API anahtarınızı girin (Anthropic, OpenAI, DeepSeek, Gemini veya OpenAI-uyumlu herhangi bir servis); anahtar sadece tarayıcı oturumunuzda tutulur.
 
@@ -171,6 +171,8 @@ python agent.py --provider custom --base-url http://localhost:11434/v1 --model l
 ```
 
 `--provider` verilmezse `LLM_PROVIDER`, o da yoksa anahtarı tanımlı ilk sağlayıcı seçilir.
+
+**Limit dolarsa yedek model:** Ücretsiz kotada ana model istek limitine (HTTP 429) takılırsa yanıt aynı anahtarla yedek modelden üretilir; Gemini için varsayılan yedek `gemma-4-31b-it`. Sonraki istekler, sunucunun bildirdiği bekleme süresi (yoksa 60 sn) boyunca doğrudan yedeğe gider. Gemma modellerine araç döngüsü yerine veri özeti (segmentler, ROI, profiller, sorulan müşteri ve bütçe) tek istekle gönderilir: soru başına ~2K token, ücretsiz kotanın 16K token/dakika sınırına rahat sığar. Başka bir yedek model önce araçlarla denenir; araçları reddederse aynı veri özetine geçilir. Değiştirmek için `--fallback-model`, `LLM_FALLBACK_MODEL` veya Streamlit'teki "Yedek model" alanı; boş bırakmak yedeği kapatır.
 
 Ayrıntılar:
 - **Anthropic:** adaptive thinking, `effort: medium`, prompt caching, reddedilen isteklerde sunucu taraflı otomatik model yedeği.

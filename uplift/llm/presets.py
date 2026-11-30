@@ -22,6 +22,9 @@ class Preset:
     needs_api_key: bool = True
     # İsteğe eklenen sağlayıcıya özel parametreler (ör. Gemini düşünme seviyesi)
     request_params: dict = field(default_factory=dict)
+    # Ana model istek limitine (HTTP 429) takılırsa kullanılacak yedek model ve parametreleri
+    fallback_model: str | None = None
+    fallback_request_params: dict = field(default_factory=dict)
 
 
 PRESETS: dict[str, Preset] = {
@@ -38,6 +41,9 @@ PRESETS: dict[str, Preset] = {
             "https://generativelanguage.googleapis.com/v1beta/openai/",
             # OpenAI-uyumlu endpoint'te reasoning_effort, Gemini'nin thinking_level ayarına karşılık gelir.
             request_params={"reasoning_effort": "high"},
+            # Ücretsiz kotada limit dolarsa aynı anahtarla Gemma 4'e geç (AI Studio: thinking_level HIGH).
+            fallback_model="gemma-4-31b-it",
+            fallback_request_params={"reasoning_effort": "high"},
         ),
         Preset("custom", "Diğer OpenAI-uyumlu API", "openai", "", "LLM_API_KEY", None, needs_api_key=False),
     ]
@@ -50,6 +56,7 @@ class ResolvedConfig:
     model: str
     api_key: str | None
     base_url: str | None
+    fallback_model: str | None = None
 
 
 def resolve(
@@ -57,6 +64,7 @@ def resolve(
     model: str | None = None,
     api_key: str | None = None,
     base_url: str | None = None,
+    fallback_model: str | None = None,
 ) -> ResolvedConfig:
     """Argüman > ortam değişkeni > preset varsayılanı sırasıyla ayarları çözer."""
     from .base import MissingCredentialsError
@@ -67,6 +75,10 @@ def resolve(
     model = model or os.getenv("LLM_MODEL") or preset.default_model
     base_url = base_url or (os.getenv("LLM_BASE_URL") if provider == "custom" else None) or preset.base_url
     api_key = api_key or os.getenv(preset.api_key_env)
+    # Yedek model: argüman > LLM_FALLBACK_MODEL > preset. Boş metin ("") yedeği kapatır.
+    if fallback_model is None:
+        fallback_model = os.getenv("LLM_FALLBACK_MODEL", preset.fallback_model)
+    fallback_model = (fallback_model or "").strip() or None
 
     if not model:
         raise ValueError("Model adı gerekli (--model veya LLM_MODEL).")
@@ -75,7 +87,7 @@ def resolve(
     # Anthropic SDK `ant auth login` profilini de okuyabildiği için anahtarı zorunlu tutmuyoruz.
     if preset.needs_api_key and not api_key and preset.backend != "anthropic":
         raise MissingCredentialsError(f"{preset.label} için API anahtarı yok. {preset.api_key_env} ortam değişkenini ayarlayın.")
-    return ResolvedConfig(preset, model, api_key, base_url)
+    return ResolvedConfig(preset, model, api_key, base_url, fallback_model)
 
 
 def default_provider() -> str:

@@ -102,3 +102,14 @@ def test_server_key_message_limit(app, monkeypatch):
     app.chat_input[0].set_value("üç").run()
     assert any("Yanıt: üç" in m.value for m in app.markdown)
     assert calls[-1]["api_key"] == "kendi-anahtarim"
+
+
+def test_gemini_fallback_model_is_passed(app, monkeypatch):
+    calls = []
+    monkeypatch.setattr(uplift.llm, "create_session", lambda provider, **kw: calls.append(kw) or FakeSession())
+    app.run()
+    app.sidebar.selectbox[0].set_value("gemini").run()
+    assert app.sidebar.text_input(key="fb_gemini").value == "gemma-4-31b-it"
+    app.chat_input[0].set_value("selam").run()
+    assert calls[-1]["fallback_model"] == "gemma-4-31b-it"
+    assert any("limit dolarsa" in c.value for c in app.caption)
