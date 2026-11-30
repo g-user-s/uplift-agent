@@ -72,3 +72,18 @@ def test_state_is_per_context(data_file):
 def test_call_tool_errors_are_json():
     assert json.loads(tools.call_tool("yok", {}))["hata"]
     assert "hata" in json.loads(tools.call_tool("explain_customer", {"customer_id": "abc"}))
+
+
+def test_parse_question():
+    assert tools.parse_question("Müşteri #4821 hakkında?") == ([4821], None)
+    assert tools.parse_question("50.000 TL bütçem var") == ([], 50000.0)
+    assert tools.parse_question("50 bin TL ile müşteri 12") == ([12], 50000.0)
+    assert tools.parse_question("merhaba") == ([], None)
+
+
+def test_context_snapshot_keeps_current_thresholds(data_file):
+    call(tools.segment_customers, persuadable_uplift=0.3)
+    snap = tools.context_snapshot("müşteri 5 için 10.000 TL")
+    assert snap["segmentasyon"]["esikler"]["persuadable_uplift"] == 0.3
+    assert snap["sorulan_musteriler"][0]["customer_id"] == 5
+    assert len(snap["roi"]["senaryolar"]) == 3

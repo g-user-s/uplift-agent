@@ -12,8 +12,9 @@ def create_session(
     api_key: str | None = None,
     base_url: str | None = None,
     client=None,
+    fallback_model: str | None = None,
 ) -> ChatSession:
-    cfg = resolve(provider, model=model, api_key=api_key, base_url=base_url)
+    cfg = resolve(provider, model=model, api_key=api_key, base_url=base_url, fallback_model=fallback_model)
     if cfg.preset.backend == "anthropic":
         from .anthropic_backend import AnthropicSession
 

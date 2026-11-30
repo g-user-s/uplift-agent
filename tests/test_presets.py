@@ -2,7 +2,7 @@ import pytest
 
 from uplift.llm import MissingCredentialsError, default_provider, resolve
 
-KEYS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "LLM_API_KEY",
+KEYS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "LLM_API_KEY", "LLM_FALLBACK_MODEL",
         "LLM_PROVIDER", "LLM_MODEL", "LLM_BASE_URL"]
 
 
@@ -37,3 +37,15 @@ def test_default_provider(monkeypatch):
     assert default_provider() == "gemini"
     monkeypatch.setenv("LLM_PROVIDER", "deepseek")
     assert default_provider() == "deepseek"
+
+
+def test_fallback_model(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    assert resolve("gemini").fallback_model == "gemma-3-27b-it"
+    assert resolve("gemini", fallback_model="").fallback_model is None  # boş = kapalı
+    monkeypatch.setenv("LLM_FALLBACK_MODEL", "gemma-x")
+    assert resolve("gemini").fallback_model == "gemma-x"
+    assert resolve("gemini", fallback_model="diger").fallback_model == "diger"
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "k")
+    monkeypatch.delenv("LLM_FALLBACK_MODEL")
+    assert resolve("deepseek").fallback_model is None

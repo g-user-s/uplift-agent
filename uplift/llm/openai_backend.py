@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import copy
 import json
+import time
 from typing import Any, Iterator
 
 import openai
 
-from ..tools import call_tool, tool_schemas
+from ..tools import call_tool, context_snapshot, tool_schemas
 from .base import MAX_ITERATIONS, SYSTEM_PROMPT, Event, Notice, Text, ToolCall, ToolResult, is_error_result
 from .presets import ResolvedConfig
 
@@ -51,29 +52,99 @@ def openai_tools() -> list[dict]:
     ]
 
 
+FALLBACK_COOLDOWN_S = 60.0
+
+
+def _retry_after(err: openai.RateLimitError) -> float:
+    """Sunucunun önerdiği bekleme süresi (saniye); yoksa varsayılan."""
+    try:
+        value = float(err.response.headers.get("retry-after", ""))
+    except (TypeError, ValueError, AttributeError):
+        return FALLBACK_COOLDOWN_S
+    return min(max(value, 10.0), 3600.0)
+
+
 class OpenAICompatSession:
     def __init__(self, cfg: ResolvedConfig, client: openai.OpenAI | None = None) -> None:
         self.provider = cfg.preset.key
         self.model = cfg.model
+        self.fallback_model = cfg.fallback_model
+        # Yedek model varsa 429'da SDK'nın bekleyip tekrar denemesi yerine hemen yedeğe geçilir.
         # Yerel servisler (ör. Ollama) anahtar istemeyebilir; SDK yine de bir değer bekler.
-        self.client = client or openai.OpenAI(api_key=cfg.api_key or "not-needed", base_url=cfg.base_url)
+        self.client = client or openai.OpenAI(
+            api_key=cfg.api_key or "not-needed", base_url=cfg.base_url, max_retries=0 if self.fallback_model else 2
+        )
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
         self.tools = openai_tools()
         self.request_params = dict(cfg.preset.request_params)
+        self.fallback_params = dict(cfg.preset.fallback_request_params)
+        self._fallback_until = 0.0  # bu zamana kadar doğrudan yedek model kullanılır
+        self._fallback_uses_tools = True  # yedek model araçları reddederse False olur
 
     def send(self, user_text: str) -> Iterator[Event]:
         checkpoint = len(self.messages)
         self.messages.append({"role": "user", "content": user_text})
         try:
-            yield from self._run()
+            yield from self._run(user_text, checkpoint)
         except BaseException:
             del self.messages[checkpoint:]
             raise
 
-    def _run(self) -> Iterator[Event]:
+    def _run(self, user_text: str, checkpoint: int) -> Iterator[Event]:
+        if self.fallback_model and time.monotonic() < self._fallback_until:
+            yield Notice("info", f"{self.model} limiti hâlâ dolu; yanıt {self.fallback_model} ile üretiliyor.")
+            yield from self._run_fallback(user_text, checkpoint)
+            return
+        try:
+            yield from self._tool_loop(self.model, self.request_params)
+        except openai.RateLimitError as e:
+            if not self.fallback_model:
+                raise
+            self._fallback_until = time.monotonic() + _retry_after(e)
+            del self.messages[checkpoint + 1:]  # yarım kalan turu at, kullanıcı mesajı kalsın
+            yield Notice("warning", f"{self.model} istek limitine takıldı; bu yanıt {self.fallback_model} ile üretiliyor.")
+            yield from self._run_fallback(user_text, checkpoint)
+
+    def _run_fallback(self, user_text: str, checkpoint: int) -> Iterator[Event]:
+        if self._fallback_uses_tools:
+            try:
+                yield from self._tool_loop(self.fallback_model, self.fallback_params)
+                return
+            except openai.BadRequestError:
+                # Yedek model araçları, sistem talimatını ya da geçmişteki alanları kabul etmedi:
+                # veri özetini hazırlayıp tek istekle yanıt al.
+                del self.messages[checkpoint + 1:]
+                self._fallback_uses_tools = False
+        yield from self._context_answer(user_text, checkpoint)
+
+    def _context_answer(self, user_text: str, checkpoint: int) -> Iterator[Event]:
+        snapshot = context_snapshot(user_text)
+        yield ToolCall("context_snapshot", {"soru": user_text})
+        yield ToolResult("context_snapshot", True, "veri özeti hazırlandı")
+        transcript = []
+        for m in self.messages[1:checkpoint]:
+            if m["role"] in ("user", "assistant") and isinstance(m.get("content"), str) and m["content"].strip():
+                transcript.append(f"{'Kullanıcı' if m['role'] == 'user' else 'Asistan'}: {m['content']}")
+        prompt = (
+            f"{SYSTEM_PROMPT}\n\n"
+            "Bu yanıtta araç çağıramazsın. Aşağıdaki VERİ, araçlardan az önce alınmış güncel sonuçlardır; "
+            "yalnızca bu sayıları kullan, eksik bilgi varsa bunu söyle.\n\n"
+            f"VERİ:\n{json.dumps(snapshot, ensure_ascii=False, default=float)}\n\n"
+            + ("ÖNCEKİ SOHBET:\n" + "\n".join(transcript) + "\n\n" if transcript else "")
+            + f"Kullanıcı: {user_text}"
+        )
+        resp = self.client.chat.completions.create(
+            model=self.fallback_model, messages=[{"role": "user", "content": prompt}], **self.fallback_params
+        )
+        text = resp.choices[0].message.content or ""
+        self.messages.append({"role": "assistant", "content": text})
+        if text.strip():
+            yield Text(text)
+
+    def _tool_loop(self, model: str, params: dict) -> Iterator[Event]:
         for _ in range(MAX_ITERATIONS):
             resp = self.client.chat.completions.create(
-                model=self.model, messages=self.messages, tools=self.tools, **self.request_params
+                model=model, messages=self.messages, tools=self.tools, **params
             )
             choice = resp.choices[0]
             msg = choice.message

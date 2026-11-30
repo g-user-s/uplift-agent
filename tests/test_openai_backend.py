@@ -6,7 +6,7 @@ import httpx2 as httpx
 import openai
 import pytest
 
-from uplift.llm import Text, ToolCall, ToolResult, create_session
+from uplift.llm import Notice, Text, ToolCall, ToolResult, create_session
 from uplift.llm.openai_backend import openai_tools
 
 
@@ -91,3 +91,75 @@ def test_schemas_are_simplified():
     for t in openai_tools():
         text = json.dumps(t)
         assert "anyOf" not in text and '"title"' not in text
+
+
+# --- Limit (429) durumunda yedek modele geçiş -------------------------------------
+
+def _rate_limited(retry_after="30"):
+    return httpx.Response(429, json={"error": {"message": "quota"}}, headers={"retry-after": retry_after})
+
+
+def _fallback_session(replies, requests, fallback="gemma-3-27b-it"):
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        reply = replies[len(requests) - 1]
+        return reply if isinstance(reply, httpx.Response) else httpx.Response(200, json=reply)
+
+    client = openai.OpenAI(api_key="test", base_url="https://example.test/v1", max_retries=0,
+                           http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    return create_session("gemini", api_key="test", client=client, fallback_model=fallback)
+
+
+def test_rate_limit_falls_back_with_tools(data_file):
+    replies = [
+        _rate_limited(),
+        _completion({"role": "assistant", "content": None, "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "explain_customer", "arguments": '{"customer_id": 7}'}},
+        ]}, "tool_calls"),
+        _completion({"role": "assistant", "content": "Gemma yanıtı"}, "stop"),
+        # Bekleme süresi içinde ikinci tur doğrudan yedekle gider
+        _completion({"role": "assistant", "content": "ikinci"}, "stop"),
+    ]
+    requests = []
+    s = _fallback_session(replies, requests)
+    events = list(s.send("Müşteri #7?"))
+
+    assert isinstance(events[0], Notice) and "gemma-3-27b-it" in events[0].message
+    assert [type(e) for e in events[1:]] == [ToolCall, ToolResult, Text]
+    assert requests[0]["model"] == "gemini-4-hydrogen" and requests[0]["reasoning_effort"] == "high"
+    assert requests[1]["model"] == "gemma-3-27b-it" and "reasoning_effort" not in requests[1]
+    assert "tools" in requests[1]
+    # Geçmişte limit hatasından kalan yarım tur yok
+    assert [m["role"] for m in s.messages] == ["system", "user", "assistant", "tool", "assistant"]
+
+    events = list(s.send("devam"))
+    assert requests[3]["model"] == "gemma-3-27b-it"
+    assert events[-1].text == "ikinci"
+
+
+def test_fallback_without_tool_support_uses_data_snapshot(data_file):
+    bad = httpx.Response(400, json={"error": {"message": "Function calling is not enabled for this model"}})
+    replies = [
+        _rate_limited(),
+        bad,
+        _completion({"role": "assistant", "content": "Özetten yanıt"}, "stop"),
+    ]
+    requests = []
+    s = _fallback_session(replies, requests)
+    events = list(s.send("50.000 TL bütçeyle müşteri #7 için ne yapmalıyım?"))
+
+    assert events[-1].text == "Özetten yanıt"
+    last = requests[2]
+    assert last["model"] == "gemma-3-27b-it" and "tools" not in last
+    assert [m["role"] for m in last["messages"]] == ["user"]  # sistem rolü yok
+    prompt = last["messages"][0]["content"]
+    assert "Persuadable" in prompt and '"customer_id": 7' in prompt
+    assert "Bütçe 50,000 TL" in prompt  # bütçe sorudan çıkarıldı
+    assert [m["role"] for m in s.messages] == ["system", "user", "assistant"]
+
+
+def test_rate_limit_without_fallback_raises(data_file):
+    s = _fallback_session([_rate_limited()], [], fallback="")
+    with pytest.raises(openai.RateLimitError):
+        list(s.send("x"))
+    assert [m["role"] for m in s.messages] == ["system"]
