@@ -43,7 +43,7 @@ Fark: Milyonlarca TL bütçe tasarrufu ve daha yüksek dönüşüm.
 ```
 ┌─────────────────────────────────────────────────────┐
 │                    UPLIFT AGENT                     │
-│                  (Claude AI Beyni)                  │
+│      (LLM Beyni: Claude / GPT / DeepSeek / Gemini)  │
 │                                                     │
 │  "Hangi müşteri Persuadable? Neden? Nasıl iletişim?"│
 └──────────────────┬──────────────────────────────────┘
@@ -96,13 +96,20 @@ Agent:
 ## Teknik Mimari
 
 ```
+agent.py               # Kısayol: python agent.py
+app.py                 # Streamlit arayüzü: streamlit run app.py
 uplift/
-├── agent.py          # Ana agent — Claude ile konuşur, tools'u çağırır
-├── tools.py          # 6 araç: veri, model, segment, ROI, strateji, açıklama
-├── model.py          # Uplift modeli (T-Learner: iki ayrı ML modeli)
-├── data_generator.py # Gerçekçi sentetik müşteri verisi üretici
-├── requirements.txt  # anthropic, scikit-learn, pandas, numpy
-└── .env.example      # ANTHROPIC_API_KEY
+├── agent.py           # CLI agent (--provider / --model / --base-url)
+├── llm/               # Çoklu LLM: ortak olay akışı, presetler, Anthropic + OpenAI-uyumlu backend
+├── tools.py           # 6 araç: veri, model, segment, ROI, strateji, açıklama (oturum başına durum)
+├── model.py           # Uplift modeli (T-Learner: iki ayrı GradientBoosting) + Qini
+├── segments.py        # 4 segment kuralı
+├── roi.py             # Maliyet / ek gelir / ROI + bütçe kısıtlı hedefleme
+├── data_generator.py  # Gerçekçi sentetik müşteri verisi (gizli gerçek segment ile)
+└── config.py          # Eşikler, mesaj maliyeti, sepet tutarı, model adı
+tests/                 # pytest — API anahtarı gerektirmez
+requirements.txt
+.env.example           # API anahtarları, LLM_PROVIDER / LLM_MODEL / LLM_BASE_URL
 ```
 
 ### Uplift Modeli: T-Learner
@@ -113,11 +120,54 @@ uplift/
 - **Uplift skoru** = T(müşteri) - C(müşteri)
 
 ```
-Uplift > +0.10  → Persuadable  (iletişim kur)
-Uplift > +0.03  → Sure Thing   (iletişim kurma)
-Uplift < -0.05  → Do Not Disturb (kesinlikle kurma)
-Diğerleri       → Lost Cause   (iletişim kurma)
+Uplift ≥ +0.10                       → Persuadable    (iletişim kur)
+Uplift ≤ −0.05                       → Do Not Disturb (kesinlikle kurma)
+Diğerleri, P(C) ≥ 0.50               → Sure Thing     (iletişim kurma, zaten alacak)
+Diğerleri, P(C) < 0.50               → Lost Cause     (iletişim kurma)
 ```
+
+> **Not:** Sure Thing ile Lost Cause'u uplift ayıramaz — ikisinde de uplift ≈ 0.
+> Fark **baz olasılıktadır**: C modelinin verdiği "teklif almadan satın alma
+> olasılığı" (P(C)). Eşikler `uplift/config.py`'de; agent da `segment_customers`
+> aracıyla farklı eşikler deneyebilir.
+
+### LLM Sağlayıcıları
+
+Agent iki backend ile çalışır; araç tanımları tek yerden (`uplift/tools.py`) her ikisine de verilir:
+
+| Sağlayıcı | Backend | Anahtar | Varsayılan model |
+|---|---|---|---|
+| `anthropic` | Anthropic SDK Tool Runner | `ANTHROPIC_API_KEY` | `claude-opus-5-5` |
+| `openai` | OpenAI-uyumlu | `OPENAI_API_KEY` | `gpt-5` |
+| `deepseek` | OpenAI-uyumlu (`api.deepseek.com`) | `DEEPSEEK_API_KEY` | `deepseek-chat` |
+| `gemini` | OpenAI-uyumlu (Google'ın OpenAI endpoint'i) | `GEMINI_API_KEY` | `gemini-2.5-flash` |
+| `custom` | OpenAI-uyumlu, adres sizden (Groq, OpenRouter, Ollama, vLLM, ...) | `LLM_API_KEY` (opsiyonel) | siz seçersiniz |
+
+Varsayılan modeller sadece başlangıç değeridir; `--model`, `LLM_MODEL` veya Streamlit'teki model kutusuyla değiştirin.
+
+```bash
+python agent.py --provider deepseek
+python agent.py --provider gemini --model gemini-2.5-pro
+python agent.py --provider custom --base-url http://localhost:11434/v1 --model llama3.1
+```
+
+`--provider` verilmezse `LLM_PROVIDER`, o da yoksa anahtarı tanımlı ilk sağlayıcı seçilir.
+
+Ayrıntılar:
+- **Anthropic:** adaptive thinking, `effort: medium`, prompt caching, reddedilen isteklerde sunucu taraflı otomatik model yedeği.
+- **OpenAI-uyumlu:** Chat Completions + function calling. Sağlayıcıya özel alanlar (ör. DeepSeek `reasoning_content`) geçmişte korunur. Bozuk araç argümanları modele hata olarak geri döner.
+- Araçlar modele tüm tabloyu değil kısa JSON özetler döner; eksik adımları (yükle → model → segment) kendileri tamamlar.
+
+### Streamlit Arayüzü
+
+```bash
+streamlit run app.py
+```
+
+- **Dashboard:** KPI'lar, segment dağılımı, uplift histogramı (eşik çizgileriyle), kampanya senaryoları, bütçe planına göre hedef listesi (CSV indir). LLM anahtarı gerekmez.
+- **Agent:** seçilen sağlayıcıyla sohbet; araç çağrıları görünür; örnek soru butonları.
+- **Müşteri:** tek müşterinin segmenti, teklifli/teklifsiz satın alma olasılığı, özellikleri.
+- Kenar çubuğu: veri boyutu/seed, segment eşikleri, mesaj maliyeti, sepet, bütçe, LLM sağlayıcı/model/adres/anahtar. Arayüze girilen anahtar sadece o tarayıcı oturumunda tutulur, diske yazılmaz.
 
 ---
 
@@ -137,13 +187,27 @@ Agent'ı test etmek için gerçekçi müşteri verisi üretiyoruz:
 | satisfaction_score | Memnuniyet puanı |
 | treatment | Önceki kampanyada teklif aldı mı? |
 | converted | Satın aldı mı? |
+| true_segment, true_uplift | *Gizli gerçek değerler* — sadece modelin doğruluğunu ölçmek için; modele ve Claude'a verilmez |
+
+Gerçek segment oranları README'deki örnekle uyumlu kalibre edilmiştir (≈ %21 Persuadable, %34 Sure Thing, %38 Lost Cause, %7 Do Not Disturb).
+
+### Sentetik Veride Ölçülen Sonuçlar (10.000 müşteri, seed=42)
+
+| Senaryo | Hedeflenen | Maliyet | Beklenen ek dönüşüm | Net kazanç | ROI |
+|---|---|---|---|---|---|
+| Herkese gönder | 10.000 | 50.000 TL | 759 | 139.667 TL | 2,8x |
+| Sadece Persuadable | 3.631 | 18.155 TL | 828 | 188.786 TL | 10,4x |
+| 50.000 TL bütçe, uplift sıralı | 6.249 | 31.245 TL | 974 | 212.346 TL | 6,8x |
+
+Varsayımlar: mesaj 5 TL, ortalama sepet 250 TL. "Herkese gönder" senaryosu Do Not Disturb'leri de hedeflediği için daha az ek dönüşüm getiriyor.
+Segment doğruluğu (gerçek tiple eşleşme): **%60** (rastgele: %25). Bu sayılar sentetik veriye aittir; gerçek veride yeniden ölçülmelidir.
 
 ---
 
 ## Hackathon Demo Senaryosu
 
 ```
-1. Terminali aç: python agent.py
+1. Terminali aç: python agent.py   (veya: streamlit run app.py → Agent sekmesi)
 2. Agent başlar ve veriyi yükler
 3. Kullanıcı sorar: "Bu ay kime ulaşmalıyım?"
 4. Agent düşünür, tools'ları çağırır, segmentleri gösterir
@@ -183,10 +247,18 @@ python -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-# .env dosyasına ANTHROPIC_API_KEY ekle
-python agent.py
+# .env dosyasına kullanacağınız sağlayıcının anahtarını ekleyin
+streamlit run app.py     # web arayüzü
+python agent.py          # veya terminal
+```
+
+İsteğe bağlı:
+
+```bash
+python -m uplift.data_generator -n 20000 --seed 1   # farklı veri üret (data/customers.csv)
+pytest                                              # testler (API anahtarı gerekmez)
 ```
 
 ---
 
-*Powered by Claude AI + Causal Machine Learning*
+*LLM agent + Causal Machine Learning*
