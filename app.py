@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 
 import altair as alt
 import pandas as pd
@@ -20,6 +21,27 @@ from uplift.roi import compare_scenarios
 
 load_dotenv()
 st.set_page_config(page_title="Uplift Agent", page_icon="🎯", layout="wide")
+
+
+def _secrets_to_env() -> None:
+    """Streamlit Cloud secrets'larını (kök seviyedeki anahtarlar) ortam değişkenine kopyalar.
+
+    Böylece `uplift/llm/presets.py` hem yerelde (.env) hem Cloud'da aynı şekilde `os.getenv` ile okur.
+    Ortamda zaten tanımlı değerler ezilmez. secrets.toml yoksa sessizce geçer.
+    """
+    try:
+        items = dict(st.secrets)
+    except Exception:  # noqa: BLE001 — secrets dosyası yok
+        return
+    for k, v in items.items():
+        if isinstance(v, (str, int, float, bool)) and k not in os.environ:
+            os.environ[k] = str(v)
+
+
+_secrets_to_env()
+# Sunucunun kendi anahtarıyla oturum başına en fazla bu kadar mesaj (0 = sınırsız).
+# Ziyaretçi kendi anahtarını girerse sınır uygulanmaz.
+DEMO_MAX_MESSAGES = int(os.getenv("DEMO_MAX_MESSAGES", "10"))
 
 BLUE = "#257de0"  # tek seri rengi (referans paletin 1. slotu)
 MUTED = "#8a8a8a"
@@ -47,6 +69,7 @@ if "agent_state" not in st.session_state:
     st.session_state.agent_state = tools.AgentState()
     st.session_state.chat = []  # [{"role", "content", "tools": [...]}]
     st.session_state.data_key = None
+    st.session_state.server_msgs = 0
 tools.use_state(st.session_state.agent_state)  # araçlar bu kullanıcının verisiyle çalışır
 
 
@@ -241,7 +264,22 @@ def get_session():
 
 
 with tab_chat:
-    st.caption(f"Sağlayıcı: **{preset.label}** · Model: `{model_name or '—'}` · Agent, dashboard'daki veriyle çalışır.")
+    # Kullanıcı anahtar girmediyse sunucudaki (env / Cloud secrets) anahtar kullanılır.
+    server_key = api_key is None and bool(os.getenv(preset.api_key_env))
+    limited = server_key and DEMO_MAX_MESSAGES > 0
+    remaining = max(DEMO_MAX_MESSAGES - st.session_state.server_msgs, 0)
+    if api_key:
+        key_note = "kendi anahtarın"
+    elif limited:
+        key_note = f"sunucu anahtarı · kalan {remaining}/{DEMO_MAX_MESSAGES} mesaj"
+    elif server_key:
+        key_note = "sunucu anahtarı"
+    else:
+        key_note = "⚠ anahtar yok — kenar çubuğundaki LLM bölümüne API anahtarını gir"
+    st.caption(
+        f"Sağlayıcı: **{preset.label}** · Model: `{model_name or '—'}` · {key_note} · "
+        "Agent, dashboard'daki veriyle çalışır."
+    )
     for m in st.session_state.chat:
         with st.chat_message(m["role"]):
             if m.get("tools"):
@@ -253,6 +291,13 @@ with tab_chat:
     clicked = next((q for c, q in zip(cols, EXAMPLES) if c.button(q, width="stretch")), None)
     prompt = st.chat_input("Bir soru sor...") or clicked
 
+    if prompt and limited and remaining == 0:
+        st.warning(
+            f"Bu demoda sunucu anahtarıyla oturum başına {DEMO_MAX_MESSAGES} mesaj sınırı doldu. "
+            "Devam etmek için kenar çubuğuna kendi API anahtarını gir."
+        )
+        prompt = None
+
     if prompt:
         st.session_state.chat.append({"role": "user", "content": prompt, "tools": []})
         with st.chat_message("user"):
@@ -261,6 +306,8 @@ with tab_chat:
             texts, calls = [], []
             try:
                 session = get_session()
+                if limited:
+                    st.session_state.server_msgs += 1
                 with st.status("Düşünüyor...", expanded=False) as status:
                     for ev in session.send(prompt):
                         if isinstance(ev, ToolCall):

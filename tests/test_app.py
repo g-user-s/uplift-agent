@@ -59,7 +59,7 @@ def test_chat_uses_selected_provider(app, monkeypatch):
     app.sidebar.selectbox[0].set_value("deepseek").run()
     app.chat_input[0].set_value("Müşteri #7?").run()
     assert not app.exception
-    assert calls and calls[0][0] == "deepseek" and calls[0][1]["model"] == "deepseek-chat"
+    assert calls and calls[0][0] == "deepseek" and calls[0][1]["model"] == "deepseek-flash"
     assert any("Yanıt: Müşteri #7?" in m.value for m in app.markdown)
 
 
@@ -70,3 +70,35 @@ def test_chat_shows_missing_key_error(app, monkeypatch):
     app.sidebar.selectbox[0].set_value("openai").run()
     app.chat_input[0].set_value("selam").run()
     assert any("API anahtarı yok" in e.value for e in app.error)
+
+
+def test_secrets_are_copied_to_env(monkeypatch):
+    import os
+
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    at = AppTest.from_file(APP, default_timeout=120)
+    at.secrets["DEEPSEEK_API_KEY"] = "sk-from-secrets"
+    try:
+        at.run()
+        assert os.environ.get("DEEPSEEK_API_KEY") == "sk-from-secrets"
+        assert at.sidebar.selectbox[0].value == "deepseek"  # anahtarı olan sağlayıcı seçilir
+    finally:
+        os.environ.pop("DEEPSEEK_API_KEY", None)  # sonraki testlere sızmasın
+
+
+def test_server_key_message_limit(app, monkeypatch):
+    calls = []
+    monkeypatch.setenv("DEMO_MAX_MESSAGES", "1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sunucu-anahtari")
+    monkeypatch.setattr(uplift.llm, "create_session", lambda provider, **kw: calls.append(kw) or FakeSession())
+    app.run()
+    app.chat_input[0].set_value("bir").run()
+    app.chat_input[0].set_value("iki").run()
+    assert any("sınırı doldu" in w.value for w in app.warning)
+    assert not any("Yanıt: iki" in m.value for m in app.markdown)
+
+    # Kendi anahtarını girince sınır kalkar
+    app.sidebar.text_input(key="key_anthropic").set_value("kendi-anahtarim").run()
+    app.chat_input[0].set_value("üç").run()
+    assert any("Yanıt: üç" in m.value for m in app.markdown)
+    assert calls[-1]["api_key"] == "kendi-anahtarim"

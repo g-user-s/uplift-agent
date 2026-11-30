@@ -15,9 +15,9 @@ def clean_env(monkeypatch):
 def test_env_and_override_order(monkeypatch):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "env-key")
     cfg = resolve("deepseek")
-    assert (cfg.api_key, cfg.model, cfg.base_url) == ("env-key", "deepseek-chat", "https://api.deepseek.com")
-    monkeypatch.setenv("LLM_MODEL", "deepseek-reasoner")
-    assert resolve("deepseek").model == "deepseek-reasoner"
+    assert (cfg.api_key, cfg.model, cfg.base_url) == ("env-key", "deepseek-flash", "https://api.deepseek.com")
+    monkeypatch.setenv("LLM_MODEL", "deepseek-pro")
+    assert resolve("deepseek").model == "deepseek-pro"
     assert resolve("deepseek", model="x", api_key="arg").api_key == "arg"
 
 
