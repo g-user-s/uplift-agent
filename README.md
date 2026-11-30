@@ -43,7 +43,7 @@ Fark: Milyonlarca TL bütçe tasarrufu ve daha yüksek dönüşüm.
 ```
 ┌─────────────────────────────────────────────────────┐
 │                    UPLIFT AGENT                     │
-│                  (Claude AI Beyni)                  │
+│      (LLM Beyni: Claude / GPT / DeepSeek / Gemini)  │
 │                                                     │
 │  "Hangi müşteri Persuadable? Neden? Nasıl iletişim?"│
 └──────────────────┬──────────────────────────────────┘
@@ -97,9 +97,11 @@ Agent:
 
 ```
 agent.py               # Kısayol: python agent.py
+app.py                 # Streamlit arayüzü: streamlit run app.py
 uplift/
-├── agent.py           # CLI agent — Claude (Tool Runner) araçları çağırır, sohbet geçmişini tutar
-├── tools.py           # 6 araç: veri, model, segment, ROI, strateji, açıklama
+├── agent.py           # CLI agent (--provider / --model / --base-url)
+├── llm/               # Çoklu LLM: ortak olay akışı, presetler, Anthropic + OpenAI-uyumlu backend
+├── tools.py           # 6 araç: veri, model, segment, ROI, strateji, açıklama (oturum başına durum)
 ├── model.py           # Uplift modeli (T-Learner: iki ayrı GradientBoosting) + Qini
 ├── segments.py        # 4 segment kuralı
 ├── roi.py             # Maliyet / ek gelir / ROI + bütçe kısıtlı hedefleme
@@ -107,7 +109,7 @@ uplift/
 └── config.py          # Eşikler, mesaj maliyeti, sepet tutarı, model adı
 tests/                 # pytest — API anahtarı gerektirmez
 requirements.txt
-.env.example           # ANTHROPIC_API_KEY
+.env.example           # API anahtarları, LLM_PROVIDER / LLM_MODEL / LLM_BASE_URL
 ```
 
 ### Uplift Modeli: T-Learner
@@ -129,12 +131,43 @@ Diğerleri, P(C) < 0.50               → Lost Cause     (iletişim kurma)
 > olasılığı" (P(C)). Eşikler `uplift/config.py`'de; agent da `segment_customers`
 > aracıyla farklı eşikler deneyebilir.
 
-### Agent Altyapısı
+### LLM Sağlayıcıları
 
-- Anthropic Python SDK **Tool Runner** (`client.beta.messages.tool_runner` + `@beta_tool`)
-- Model: `claude-opus-5-5`, adaptive thinking, `effort: medium`
-- Reddedilen isteklerde sunucu taraflı otomatik model yedeği (`fallbacks: "default"`)
-- Araçlar Claude'a tüm tabloyu değil kısa JSON özetler döner; eksik adımları (yükle → model → segment) kendileri tamamlar
+Agent iki backend ile çalışır; araç tanımları tek yerden (`uplift/tools.py`) her ikisine de verilir:
+
+| Sağlayıcı | Backend | Anahtar | Varsayılan model |
+|---|---|---|---|
+| `anthropic` | Anthropic SDK Tool Runner | `ANTHROPIC_API_KEY` | `claude-opus-5-5` |
+| `openai` | OpenAI-uyumlu | `OPENAI_API_KEY` | `gpt-5` |
+| `deepseek` | OpenAI-uyumlu (`api.deepseek.com`) | `DEEPSEEK_API_KEY` | `deepseek-chat` |
+| `gemini` | OpenAI-uyumlu (Google'ın OpenAI endpoint'i) | `GEMINI_API_KEY` | `gemini-2.5-flash` |
+| `custom` | OpenAI-uyumlu, adres sizden (Groq, OpenRouter, Ollama, vLLM, ...) | `LLM_API_KEY` (opsiyonel) | siz seçersiniz |
+
+Varsayılan modeller sadece başlangıç değeridir; `--model`, `LLM_MODEL` veya Streamlit'teki model kutusuyla değiştirin.
+
+```bash
+python agent.py --provider deepseek
+python agent.py --provider gemini --model gemini-2.5-pro
+python agent.py --provider custom --base-url http://localhost:11434/v1 --model llama3.1
+```
+
+`--provider` verilmezse `LLM_PROVIDER`, o da yoksa anahtarı tanımlı ilk sağlayıcı seçilir.
+
+Ayrıntılar:
+- **Anthropic:** adaptive thinking, `effort: medium`, prompt caching, reddedilen isteklerde sunucu taraflı otomatik model yedeği.
+- **OpenAI-uyumlu:** Chat Completions + function calling. Sağlayıcıya özel alanlar (ör. DeepSeek `reasoning_content`) geçmişte korunur. Bozuk araç argümanları modele hata olarak geri döner.
+- Araçlar modele tüm tabloyu değil kısa JSON özetler döner; eksik adımları (yükle → model → segment) kendileri tamamlar.
+
+### Streamlit Arayüzü
+
+```bash
+streamlit run app.py
+```
+
+- **Dashboard:** KPI'lar, segment dağılımı, uplift histogramı (eşik çizgileriyle), kampanya senaryoları, bütçe planına göre hedef listesi (CSV indir). LLM anahtarı gerekmez.
+- **Agent:** seçilen sağlayıcıyla sohbet; araç çağrıları görünür; örnek soru butonları.
+- **Müşteri:** tek müşterinin segmenti, teklifli/teklifsiz satın alma olasılığı, özellikleri.
+- Kenar çubuğu: veri boyutu/seed, segment eşikleri, mesaj maliyeti, sepet, bütçe, LLM sağlayıcı/model/adres/anahtar. Arayüze girilen anahtar sadece o tarayıcı oturumunda tutulur, diske yazılmaz.
 
 ---
 
@@ -174,7 +207,7 @@ Segment doğruluğu (gerçek tiple eşleşme): **%60** (rastgele: %25). Bu sayı
 ## Hackathon Demo Senaryosu
 
 ```
-1. Terminali aç: python agent.py   (veri yoksa otomatik üretilir)
+1. Terminali aç: python agent.py   (veya: streamlit run app.py → Agent sekmesi)
 2. Agent başlar ve veriyi yükler
 3. Kullanıcı sorar: "Bu ay kime ulaşmalıyım?"
 4. Agent düşünür, tools'ları çağırır, segmentleri gösterir
@@ -214,8 +247,9 @@ python -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-# .env dosyasına ANTHROPIC_API_KEY ekle
-python agent.py
+# .env dosyasına kullanacağınız sağlayıcının anahtarını ekleyin
+streamlit run app.py     # web arayüzü
+python agent.py          # veya terminal
 ```
 
 İsteğe bağlı:
@@ -227,4 +261,4 @@ pytest                                              # testler (API anahtarı ger
 
 ---
 
-*Powered by Claude AI + Causal Machine Learning*
+*LLM agent + Causal Machine Learning*
